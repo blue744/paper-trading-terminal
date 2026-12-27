@@ -944,6 +944,18 @@ boot();
 setInterval(() => {
   if (!S.loggedIn) return;
   tickSpots();
+  // live price display for the selected symbol (like Kite)
+  if (S.selected && UNDERLYINGS[S.selected]) {
+    const spot = UNDERLYINGS[S.selected].spot;
+    $('symLtp').textContent = INR(spot);
+    const pc = prevCloseOf(S.selected);
+    const chg = ((spot - pc) / pc) * 100;
+    const ce = $('symChg');
+    if (ce) {
+      ce.textContent = `${pctStr(chg)}  (${(spot - pc >= 0 ? '+' : '-')}${num(Math.abs(spot - pc))})`;
+      ce.className = 'chg ' + (chg >= 0 ? 'up' : 'down');
+    }
+  }
   checkPending();
   save();
   updateLive();
@@ -959,5 +971,104 @@ document.getElementById('watchlist').addEventListener('click', function(e) {
   }
 });
 </script>
+<div style="margin-top:8px;">
+  <button class="btn-primary" id="fetchEtPriceBtn">
+    Fetch Live ET Price
+  </button>
+</div>
+
+<!-- Live price fetch via Finnhub -->
+<script>
+/* ---------- 1️⃣  CONFIGURE YOUR FINNHUB KEY ----------
+   • Go to https://finnhub.io/ → Dashboard → “Free API Key”.
+   • Replace the string below with your own key.
+   • Finnhub’s free tier works for NSE symbols (e.g. RELIANCE, TCS, INFY).
+---------------------------------------------------------------- */
+const FINNHUB_API_KEY = "dcodnuhr01qv3lhtkcc0dcodnuhr01qv3lhtkccg";   // <-- PUT YOUR KEY HERE
+
+/* ---------- 2️⃣  FUNCTION TO GET THE REAL PRICE ----------
+   Finnhub endpoint:  /quote?symbol=SYMBOL&token=KEY
+   The field `c` = current price (number).
+---------------------------------------------------------------- */
+async function getLivePrice(symbol) {
+  const url = `https://finnhub.io/api/v1/quote?symbol=${symbol}&token=${FINNHUB_API_KEY}`;
+
+  try {
+    const resp = await fetch(url, { cache: "no-store" });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+
+    const data = await resp.json();
+    // Finnhub returns: { c: <price>, d: <change>, dp: <change%>, ... }
+    if (data && typeof data.c === "number") return data.c;   // current price
+    console.warn("Finnhub unexpected payload:", data);
+    return null;
+  } catch (err) {
+    console.error("Finnhub price fetch error:", err);
+    return null;
+  }
+}
+
+/* ---------- 3️⃣  BUTTON CLICK HANDLER ----------
+   – makes sure a stock is selected (S.selected)
+   – fetches the live price from Finnhub
+   – patches the simulated underlying price
+   – refreshes the whole UI (updateLive())
+   – shows a toast with the new price
+---------------------------------------------------------------- */
+document.getElementById("fetchEtPriceBtn").addEventListener("click", async () => {
+  if (!S.selected) {
+    alert("Please select a stock from the watchlist first.");
+    return;
+  }
+
+  const livePrice = await getLivePrice(S.selected);
+  if (livePrice === null) {
+    alert(
+      "Could not fetch live price. Check your Finnhub API key and internet connection."
+    );
+    return;
+  }
+
+  /* -------------------------------------------------
+     Patch the simulated underlying price so the terminal
+     now displays the real‑time value.
+     We also keep a tiny history window (last 5 ticks)
+     so the chart does not jump abruptly.
+     ------------------------------------------------- */
+  if (UNDERLYINGS[S.selected]) {
+    const underlying = UNDERLYINGS[S.selected];
+    const prevClose = underlying.prevClose;   // remember old close for % change
+
+    underlying.spot = livePrice;
+
+    /* keep only the last 5 ticks */
+    let p = livePrice;
+    for (let i = 0; i < 5; i++) {
+      p += (Math.random() - 0.5) * underlying.vol * livePrice * 0.2;
+      history[S.selected].push(p);
+    }
+    if (history[S.selected].length > 180) history[S.selected].shift();
+
+    underlying.prevClose = prevClose;   // restore old close for later change% calc
+  }
+
+  /* -------------------------------------------------
+     Refresh *all* UI components that depend on the price:
+       – the detail pane (LTP + change %)
+       – watchlist rows
+       – positions / P&L
+       – the chart (new history points)
+     ------------------------------------------------- */
+  updateLive();
+
+  /* ------- tiny toast at the bottom‑right ---------- */
+  const toast = document.getElementById("toast");
+  toast.textContent = `${S.selected} live price updated to ${INR(livePrice)}`;
+  toast.className = "show";
+  setTimeout(() => (toast.className = ""), 3000);
+});
+</script>
+
+
 </body>
 </html>
