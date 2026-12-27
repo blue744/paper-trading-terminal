@@ -977,14 +977,128 @@ document.getElementById('watchlist').addEventListener('click', function(e) {
   </button>
 </div>
 
-<!-- Live price fetch via Finnhub -->
+<!-- Live price fetch via Yahoo Finance -->
+<script>
+/* ---------- 1️⃣  YAHOO FINANCE CONFIG ----------
+   The endpoint below works for most NSE symbols (e.g. RELIANCE, TCS, INFY)
+   without an API key, but some networks block CORS. If you see a
+   “blocked by CORS” error, run the page through a CORS‑proxy such as
+   https://cors-anywhere.herokuapp.com/ or host the HTML on a server
+   that adds the proper Access‑Control headers.
+---------------------------------------------------------------- */
+async function getYahooPrice(symbol) {
+  // Yahoo Finance chart endpoint (no API key needed for a basic quote)
+  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${symbol}?range=1d&interval=1d`;
+
+  try {
+    const resp = await fetch(url, { cache: "no-store" });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+
+    const data = await resp.json();
+    // Yahoo returns: data.chart.result[0].indicators.quote[0].close
+    const quote = data.chart.result[0]?.indicators?.quote?.[0];
+    if (quote && quote.close && quote.close.length) {
+      // The last element is the most recent close price
+      return quote.close[quote.close.length - 1];
+    }
+    console.warn("Yahoo Finance unexpected payload:", data);
+    return null;
+  } catch (err) {
+    console.error("Yahoo Finance price fetch error:", err);
+    return null;
+  }
+}
+
+/* ---------- 2️⃣  BUTTON CLICK HANDLER ----------
+   – makes sure a stock is selected (S.selected)
+   – fetches the live price from Yahoo Finance
+   – sanity‑checks the price (keeps previous close if it looks wild)
+   – refreshes the UI (updateLive())
+   – shows a toast with the new price
+---------------------------------------------------------------- */
+document.getElementById("fetchEtPriceBtn").addEventListener("click", async () => {
+  if (!S.selected) {
+    alert("Please select a stock from the watchlist first.");
+    return;
+  }
+
+  const livePrice = await getYahooPrice(S.selected);
+
+  /* ---------- 3️⃣  SAFETY FILTER ----------
+     If the API returns a price that is wildly different from the
+     previous close (outside 50 % – 200 % range) we keep the
+     previous close so the UI stays stable.
+  --------------------------------------------------- */
+  const underlying = UNDERLYINGS[S.selected];
+  const prevClose = underlying.prevClose;   // stored earlier by the simulator
+
+  let effectivePrice = livePrice;
+  if (
+    livePrice === null ||
+    livePrice < prevClose * 0.5 ||
+    livePrice > prevClose * 2.0
+  ) {
+    effectivePrice = prevClose;
+    console.log("Price out of sensible range – keeping previous close:", prevClose);
+  }
+
+  /* ---------- 4️⃣  PATCH THE SIMULATED PRICE ----------
+     Update the underlying spot and keep a tiny history window (last 5 ticks)
+     so the chart does not jump abruptly.
+  --------------------------------------------------- */
+  if (UNDERLYINGS[S.selected]) {
+    const underlying = UNDERLYINGS[S.selected];
+    underlying.spot = effectivePrice;
+
+    /* keep only the last 5 ticks */
+    let p = effectivePrice;
+    for (let i = 0; i < 5; i++) {
+      p += (Math.random() - 0.5) * underlying.vol * effectivePrice * 0.2;
+      history[S.selected].push(p);
+    }
+    if (history[S.selected].length > 180) history[S.selected].shift();
+
+    underlying.prevClose = prevClose;   // restore old close for later change% calc
+  }
+
+  /* ---------- 5️⃣  REFRESH THE UI ----------
+     – detail pane (LTP + change %)
+     – watchlist rows
+     – positions / P&L
+     – the chart (new history points)
+  --------------------------------------------------- */
+  updateLive();
+
+  /* ---------- 6️⃣  TOAST NOTIFICATION ----------
+     Tell the user whether the real price was applied or we fell back.
+  --------------------------------------------------- */
+  const toast = document.getElementById("toast");
+  if (livePrice !== null && livePrice !== prevClose) {
+    toast.textContent = `${S.selected} live price updated to ${INR(livePrice)}`;
+  } else {
+    toast.textContent = `${S.selected} price unchanged (using previous close)`;
+  }
+  toast.className = "show";
+  setTimeout(() => (toast.className = ""), 3000);
+});
+</script>
+
+<!-- -------------------------------------------------
+     Button that appears in the top‑bar (next to Logout)
+     ------------------------------------------------- -->
+<div style="margin-top:8px;">
+  <button class="btn-primary" id="fetchEtPriceBtn">
+    Fetch Live ET Price
+  </button>
+</div>
+</body>
 <script>
 /* ---------- 1️⃣  CONFIGURE YOUR FINNHUB KEY ----------
    • Go to https://finnhub.io/ → Dashboard → “Free API Key”.
    • Replace the string below with your own key.
    • Finnhub’s free tier works for NSE symbols (e.g. RELIANCE, TCS, INFY).
 ---------------------------------------------------------------- */
-const FINNHUB_API_KEY = "dcodnuhr01qv3lhtkcc0dcodnuhr01qv3lhtkccg";   // <-- PUT YOUR KEY HERE
+const FINNHUB_API_KEY = "dcodnuhr01qv3lhtkcdg";   // <-- PUT YOUR KEY HERE
 
 /* ---------- 2️⃣  FUNCTION TO GET THE REAL PRICE ----------
    Finnhub endpoint:  /quote?symbol=SYMBOL&token=KEY
